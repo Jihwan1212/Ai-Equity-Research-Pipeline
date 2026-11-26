@@ -1,0 +1,78 @@
+# config/target.yaml
+# Asia Semiconductor Thesis Engine - target and peer definition
+# Verify every ticker / corp code before the first run.
+
+as_of: "2026-11-25"
+
+core_question: >
+  SK hynix trades at a low single-digit forward P/E despite record margins.
+  The market is pricing a memory down-cycle. Do contract coverage (LTAs),
+  HBM pricing for 2027, and supply constraints make that bust assumption
+  too aggressive, too mild, or about right?
+
+target:
+  name: SK hynix
+  country: KR
+  tickers:
+    local: "000660.KS"
+    us_adr: "SKHY"            # Nasdaq ADR, listed 2026-07-10
+  sources:
+    dart: { corp_name: "SK하이닉스" }          # corp_code looked up via DART corpCode.xml
+    edgar: { company: "SK hynix" }             # F-1 prospectus + 6-K filings since ADR listing
+    ir: "https://news.skhynix.com"             # quarterly results releases (place PDFs in data/raw/ir/)
+  filings:
+    annual: latest
+    quarterly: last_4
+
+peers:
+  - name: Micron Technology
+    country: US
+    role: direct competitor (DRAM / HBM / NAND)
+    tickers: { local: "MU" }
+    sources: { edgar: { company: "Micron Technology" } }   # 10-K, 10-Q, prepared remarks
+  - name: Samsung Electronics
+    country: KR
+    role: direct competitor (DRAM / HBM / NAND), memory segment only
+    tickers: { local: "005930.KS" }
+    sources: { dart: { corp_name: "삼성전자" } }
+  - name: Kioxia Holdings
+    country: JP
+    role: NAND peer (compare with SK hynix NAND / Solidigm)
+    tickers: { local: "285A.T" }   # verify
+    sources: { edinet: { filer_name: "キオクシアホールディングス" } }
+
+value_chain:   # demand-side read-through, not valuation peers
+  - name: NVIDIA
+    role: largest HBM customer
+    tickers: { local: "NVDA" }
+    sources: { edgar: { company: "NVIDIA" } }
+  - name: TSMC
+    role: CoWoS packaging capacity (HBM attach constraint)
+    tickers: { local: "2330.TW", us_adr: "TSM" }
+    sources: { edgar: { company: "Taiwan Semiconductor Manufacturing" } }   # 20-F / 6-K
+
+kpis_to_extract:
+  - revenue, operating profit, operating margin (by quarter)
+  - DRAM / NAND revenue split, HBM commentary
+  - capex (actual + guidance), cash, borrowings
+  - long-term agreement (LTA / SCA) coverage disclosed
+  - pricing commentary (HBM 2027, conventional DRAM)
+  - China capacity exposure and export-license status
+
+valuation:
+  # Assumptions: the author's to change. Every sourced input is read from filings.
+  shares: { value: 706799093, source: "dart:20261116001715 note 32 (P0051), after 2026-11-05 cancellation" }
+  buyback_total: { value: 40004339063500, source: "edgar:0001193125-26-430987 item 4" }
+  terminal_growth: 0.02
+  base_rate: 0.12
+  discount_rates: [0.10, 0.12, 0.14]
+  years_at_run_rate: [0, 1, 2, 3]
+  # boom: cash flow during the boom. reported = annualized nine months, consensus = FY2027 EPS.
+  # profit_share: later operating profit as a share of annualized Q3 2026 profit.
+  #   history = average 2019-2023 profit over the 2018 peak. Other shares are assumptions.
+  # multiple_quantile: where in the 2016-2025 multiple range.
+  scenarios:
+    bust_like_2023: { boom: reported, years: 0, profit_share: history, multiple_quantile: 0.0 }
+    mid_cycle: { boom: consensus, years: 1, profit_share: 0.25, multiple_quantile: 0.25 }
+    contract_covered: { boom: consensus, years: 2, profit_share: 0.35, multiple_quantile: 0.5 }
+  sensitivity: { margins: [0.15, 0.25, 0.35, 0.45, 0.55], multiples: [6, 8, 10, 12, 14] }
