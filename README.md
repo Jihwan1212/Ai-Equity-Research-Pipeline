@@ -1,55 +1,74 @@
-# Asia Semiconductor Thesis Engine
+# AI 주식 리서치 파이프라인
 
-Turns primary filings in Korean and English into a cited bull case, bear case and valuation for SK hynix and its peers. Agents propose; a person decides.
+SK하이닉스를 공부하다 보니 같은 회사의 자료가 DART(국문)와 SEC(영문)에 나뉘어 있고, 비교 기업은 또 다른 곳에 있었습니다. 숫자 하나를 확인하려고 여러 공시를 오가는 일이 반복됐고, AI에게 물어보면 그럴듯하지만 출처를 알 수 없는 답이 돌아왔습니다.
+
+그래서 **공시 원문에서 출발해, 모든 숫자와 주장에 출처가 붙고, AI가 틀린 곳은 잡아내고, 마지막 판단은 내가 하는** 리서치 과정을 직접 만들어 봤습니다. 이 저장소는 그 도구와, 도구로 SK하이닉스를 분석한 결과입니다.
+
+- 리포트: [`outputs/memo.pdf`](outputs/memo.pdf) (4쪽, 기준일 2026-11-25)
+- 판단 기록: [`outputs/judgment_log.md`](outputs/judgment_log.md)
 
 ```
-DART, EDGAR, prices -> collect -> extract -> bull / bear agents -> verify -> person decides -> memo.pdf
-                                  |           (tool-calling loop)   |
-                 code: statements, iXBRL                number match (code)
-                 Claude: claims, segments               citation check (Claude)
+DART·EDGAR·주가 → 수집 → 추출 → 강세/약세 에이전트 → 검증 → 사람의 판단 → memo.pdf
+                         │        (도구 호출 루프)       │
+          코드: 재무제표, iXBRL                    숫자 대조 (코드)
+          Claude: 경영진 발언, 부문 실적            인용 검증 (Claude)
 ```
 
-## Run
+## 리포트 요약
+
+**SK하이닉스: 물량은 묶였고, 남은 질문은 2028년의 가격** (결론: 관찰, 확신도 중)
+
+- 주가는 2026년 6월 22일 고점에서 65% 내려 2027년 추정 이익의 1.9배에 거래됩니다. 하락의 계기는 이익이 아니라 2028년 공급과잉 우려였습니다.
+- 역DCF로 보면 호황이 2년 이어질 경우 현재가는 그 뒤 이익이 75% 줄어드는 것까지 반영합니다. 2018년 이익 정점 뒤 5년 평균은 82% 감소였습니다.
+- 회사는 14개 고객과의 장기공급 계약으로 2027~28년 생산능력의 50% 이상을 확보했다고 밝혔습니다. 물량은 확인됐지만 가격 조건은 공개되지 않았습니다.
+- 가격 하한이 공개되거나 4분기에도 DRAM 가격이 오르면 매수로 전환합니다.
+
+## 실행 방법
 
 ```bash
-python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # PDF output also needs pango
-cp .env.example .env                                                  # add your keys
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # PDF 생성에는 pango 필요
+cp .env.example .env                                                  # API 키와 SEC 연락처 입력
 
-.venv/bin/python -m src.run --collect                  # filings, prices, statements, valuation, PDFs (no Claude API)
-.venv/bin/python -m src.extract.extractor              # cost estimate only
-.venv/bin/python -m src.extract.extractor --run        # billed
-.venv/bin/python -m src.analyze.agents --run           # billed
-.venv/bin/python -m src.verify.citation_check --run    # billed
+.venv/bin/python -m src.run --collect                  # 공시·주가 수집, 재무 추출, 밸류에이션, PDF (Claude API 미사용)
+.venv/bin/python -m src.extract.extractor              # 비용 추정만
+.venv/bin/python -m src.extract.extractor --run        # 과금
+.venv/bin/python -m src.analyze.agents --run           # 과금
+.venv/bin/python -m src.verify.citation_check --run    # 과금
+.venv/bin/python -m src.report.build_memo --final      # 최종 PDF (결론과 출처가 모두 있어야 생성)
 .venv/bin/python -m pytest
 ```
 
-Outputs: `outputs/memo.pdf` (the report; `python -m src.report.build_memo --final` requires the conclusion in `outputs/conclusion.yaml`), `outputs/judgment_log.md`, `outputs/run_log.jsonl` (model, tokens and cost of every call).
+결과물: `outputs/memo.pdf`(리포트), `outputs/figures/`(차트), `outputs/judgment_log.md`(판단 기록), `outputs/run_log.jsonl`(모든 API 호출의 모델·토큰·비용).
 
-## Design choices
+## 설계 원칙
 
-- **Code before model.** Consolidated figures come from DART JSON and inline XBRL. The model reads only passages about the KPIs, which cut the estimated cost of extraction from about $11 to about $2.
-- **Every item cites a passage.** Code checks that the quote is in the cited passage; what fails is flagged and kept out of the analysis.
-- **Point in time.** `as_of` filters filings and prices, and a statement that belongs to a later correction is rejected.
-- **Billed steps need `--run`.**
+- **모델보다 코드 먼저.** 연결 재무 수치는 DART JSON과 미국 공시의 iXBRL에서 코드로 읽습니다. 모델은 핵심 지표와 관련된 문단만 읽어 추출 예상 비용을 약 11달러에서 약 2달러로 줄였습니다. 추출·분석·검증의 실제 API 비용은 합계 1.92달러였습니다(`outputs/run_log.jsonl`).
+- **모든 항목은 원문 문단을 인용.** 인용문이 실제로 그 문단에 있는지 코드로 확인하고, 실패한 항목은 표시한 뒤 분석에서 뺍니다.
+- **시점 고정.** `as_of` 이후의 공시와 주가는 쓰지 않고, 이후의 정정 공시에 속한 재무제표도 거부합니다.
+- **과금 단계는 `--run`이 있어야 실행.**
+- **최종본 점검.** `--final`은 출처 ID가 없는 차트가 있거나 작성자 결론이 비어 있으면 PDF를 만들지 않습니다.
 
-## What the checks caught, and missed
+## 자동 검증이 잡은 오류와 놓친 오류
 
-| Error | Caught by |
+| 오류 | 잡은 방법 |
 |---|---|
-| A Gartner forecast attributed to SK hynix, with a genuine quote | source review; prompt and `third_party` type added |
-| A price not in the cited evidence | number check and citation check |
-| Nine-month customer share described as the latest quarter | source review; **both automatic checks missed it** |
-| Verifier said an SK hynix prospectus passage looked like Micron's | source review; the verifier was wrong |
-| A June purchase commitment used after the September figure was filed | source review; both automatic checks missed it |
+| Gartner 전망을 SK하이닉스의 전망으로 표기 (인용문 자체는 실제 문장) | 원문 대조. 프롬프트와 `third_party` 유형 추가 |
+| 인용한 근거에 없는 주가 | 숫자 대조와 인용 검증 |
+| 9개월 누적 고객 비중을 최근 분기로 표기 | 원문 대조. **자동 검증 두 가지 모두 놓침** |
+| 검증 모델이 SK하이닉스 투자설명서 문단을 Micron 자료로 오인 | 원문 대조. 검증 모델이 틀림 |
+| 9월 말 값이 공시된 뒤에도 6월 말 설비 약정액 사용 | 원문 대조. 자동 검증 두 가지 모두 놓침 |
 
-Source review so far was done with Claude Code against the original passages; the author's own review is recorded in `outputs/judgment_log.md`. Quote matching shows that words exist, not that they mean what the model says. That is why the last step is a person.
+원문 대조는 Claude Code로 원문 문단과 비교해 수행했습니다. 만들면서 가장 크게 배운 점은, 인용문이 원문에 있다고 해서 모델의 해석까지 맞는 것은 아니라는 점입니다. 그래서 마지막 단계는 사람으로 남겼습니다. 논거별 채택·수정·기각과 그 이유는 `outputs/judgment_log.md`에 있습니다.
 
-## Outside views
+## 외부 의견의 활용
 
-Earnings-call notes and analyst commentary (a YouTube market review) enter as the author's own summaries, never as transcripts. The report treats them as what the market believes, not as evidence: each claim is checked against filings and prices and marked consistent, partly supported or unverified (`views` in `config/report.yaml`). The call summary was accepted only after its net cash and dividend totals matched the filings.
+실적 컨퍼런스콜과 애널리스트 의견(유튜브 시황 방송)은 원문 녹취가 아닌 작성자의 요약으로만 들어갑니다. 리포트는 이를 근거가 아니라 **시장이 믿는 것**으로 다루며, 각 주장을 공시와 주가로 점검해 일치·부분·미검증으로 표시합니다(`config/report.yaml`의 `views`). 컨퍼런스콜 요약은 순현금과 배당 총액이 공시와 일치하는 것을 확인한 뒤에 채택했습니다.
 
-## Limits
+## 한계
 
-SK hynix only, with Micron and Samsung as peers. Kioxia (EDINET) and earnings-call transcripts are not included. Consensus EPS is a secondary-source snapshot from Yahoo Finance. Scenario multiples are assumptions in `config/target.yaml`. Report text in `config/report.yaml` was drafted with Claude Code from the agents' arguments and checked against sources; its numbers are filled in by code. The stored agent arguments predate the current scenarios.
+- 대상은 SK하이닉스이고 비교 기업은 Micron과 삼성전자입니다. Kioxia(일본 EDINET)와 컨퍼런스콜 원문은 포함하지 않았습니다.
+- 컨센서스 EPS는 Yahoo Finance의 2차 자료이며 조회 시점의 값입니다.
+- 시나리오의 이익 비율(25%, 35%)과 할인율(12%)은 `config/target.yaml`의 가정입니다.
+- 리포트 문장(`config/report.yaml`)은 에이전트 논거를 바탕으로 Claude Code와 함께 작성하고 출처와 대조했으며, 수치는 코드가 채웁니다. 저장된 에이전트 논거는 현재 시나리오보다 이전 버전 기준입니다.
 
-Built with Claude Code.
+Claude Code로 만들었습니다.
