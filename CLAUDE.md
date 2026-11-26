@@ -54,7 +54,7 @@ See `config/target.yaml`:
 
 ```
 CLAUDE.md
-README.md                  # English, for reviewers
+README.md                  # Korean
 .env.example
 config/target.yaml
 config/models.yaml
